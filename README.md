@@ -1,8 +1,10 @@
 # K11 AI Python Code Eval
 
+[![PyPI](https://img.shields.io/pypi/v/k11-eval)](https://pypi.org/project/k11-eval/)
+
 An evidence-based GitHub Action and Python CLI for evaluating AI-generated Python patches. It compares a baseline, a known-good reference fix and a candidate against the same tests, then tells you whether the candidate fixed the bug and kept behavior that already worked. The candidate can be a commit or a diff, written by a person or a model; the tool does not try to identify its author. Python gets the deepest checks, and Go, JavaScript/TypeScript (Jest) and any test runner that writes JUnit XML are supported too. Scoring is deterministic and uses **no LLM or API key**; an optional, advisory LLM review can be added next to the verdict.
 
-**Start here:** [User manual](docs/user-manual.md) | [GitHub Marketplace](https://github.com/marketplace/actions/k11-ai-python-code-eval)
+**Start here:** [User manual](docs/user-manual.md) | [Design and concepts](docs/DESIGN.md) (FAIL_TO_PASS, PASS_TO_PASS, pass@k and every check, with worked examples) | [GitHub Marketplace](https://github.com/marketplace/actions/k11-ai-python-code-eval) | [PyPI](https://pypi.org/project/k11-eval/) (`pip install k11-eval`)
 
 **Sample reports:** [passing patch](samples/good/scorecard.md), [regression caught](samples/regression/scorecard.md), [hallucinated API](samples/hallucinated-api/scorecard.md), [partial fix](samples/partial-fix/scorecard.md), [patch that did not apply](samples/patch-did-not-apply/scorecard.md), [Docker error triaged](samples/environment-error/scorecard.md), and [all Markdown, HTML and JSON samples](samples/README.md).
 
@@ -34,7 +36,7 @@ An evidence-based GitHub Action and Python CLI for evaluating AI-generated Pytho
 | [`dataset/`](dataset/README.md) | Bundled tasks and a runner that scores model patches across all of them | `dataset/k11_dataset.py`, `dataset/generate.py` |
 | `llm-judge` input of the scoring action | Add an advisory Claude review to the scorecard | `k11-eval judge` |
 
-The code is the [`k11_eval`](k11_eval/) Python package. Without installing it, `python -I score.py`, `collect.py`, `batch.py`, `publish.py` and `judge.py` in a checkout run the same commands. See [Install the CLI, plugins and schemas](#install-the-cli-plugins-and-schemas).
+The code is the [`k11_eval`](k11_eval/) Python package, published on PyPI as [`k11-eval`](https://pypi.org/project/k11-eval/). Without installing it, `python -I score.py`, `collect.py`, `batch.py`, `publish.py` and `judge.py` in a checkout run the same commands. See [Install the CLI, plugins and schemas](#install-the-cli-plugins-and-schemas).
 
 Replace `<release>` in the examples below with a release tag, or pin a full commit SHA in shared workflows.
 
@@ -400,7 +402,7 @@ Locally: `k11-eval judge --scorecard out --repo repo --issue issue.md` with `pip
 The Actions need nothing installed. To run the same tools elsewhere, install the package (Python 3.11 or later):
 
 ```bash
-pip install k11-eval                # or, before the first PyPI release: pip install ./k11-ai-python-code-eval
+pip install k11-eval                # from PyPI: https://pypi.org/project/k11-eval/
 pip install "k11-eval[judge]"       # adds the pinned anthropic SDK for k11-eval judge
 pip install "k11-eval[schema]"      # adds jsonschema for k11-eval validate
 ```

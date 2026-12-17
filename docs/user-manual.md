@@ -1,8 +1,10 @@
 # K11 AI Python Code Eval User Manual
 
-**Distribution:** [GitHub Marketplace](https://github.com/marketplace/actions/k11-ai-python-code-eval) | **Reference:** [README](../README.md)
+**Distribution:** [GitHub Marketplace](https://github.com/marketplace/actions/k11-ai-python-code-eval) | [PyPI: `pip install k11-eval`](https://pypi.org/project/k11-eval/) | **Reference:** [README](../README.md) | **Concepts:** [Design and concepts](DESIGN.md)
 
 K11 AI Python Code Eval asks two questions about a Python patch: **Did it fix the bug? Did it keep behavior that already worked?** It compares three Git commits against evidence from the same trusted Docker image and pytest suite: the **base** with the bug, a **reference** fix, and the **candidate**. It writes JSON, Markdown and HTML scorecards with a written verdict, without a model or API key. It catches calls to APIs that do not exist and fixes that only cover the tested example, scores diffs as well as commits, can sign its evidence, and also runs Go, Jest and other JUnit test suites. It can time the candidate against the reference to catch slow fixes, score models across a bundled task dataset, publish a leaderboard, and add an optional Claude review that never changes the verdict.
+
+New to code benchmarks? [Design and concepts](DESIGN.md) explains base, reference and candidate commits, FAIL_TO_PASS and PASS_TO_PASS, the five areas, verdicts and pass@k with worked examples.
 
 - [1. First run](#1-first-run)
 - [2. Read a scorecard](#2-read-a-scorecard)
@@ -287,10 +289,10 @@ The action sets the check outcome. Your repository rules decide whether it block
 
 ## 14. Install the CLI and Extend It
 
-The Actions need nothing installed. To score on your own machine or in another CI system, install the package with Python 3.11 or later:
+The Actions need nothing installed. To score on your own machine or in another CI system, install the [`k11-eval` package from PyPI](https://pypi.org/project/k11-eval/) with Python 3.11 or later:
 
 ```bash
-pip install k11-eval            # before the first PyPI release: pip install ./k11-ai-python-code-eval
+pip install k11-eval            # from PyPI: https://pypi.org/project/k11-eval/
 k11-eval version
 k11-eval score --help
 ```
