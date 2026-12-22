@@ -102,7 +102,8 @@ class BatchTests(unittest.TestCase):
 
 
     def test_stage_carries_extra_runs_with_their_phase(self):
-        for path in ("base.json", "base.xml", "reference.json", "reference.xml", "reference.perf-1.json",
+        for path in ("base.json", "base.xml", "reference.json", "reference.xml", "reference.control-bad.json",
+                     "reference.control-bad.xml", "reference.perf-1.json",
                      "reference.perf-1.xml", "candidates/c1/candidate.json", "candidates/c1/candidate.xml",
                      "candidates/c1/candidate.perf-1.xml", "candidates/c1/candidate.ruff.json", "candidates/c2/candidate.perf-1.xml"):
             target = self.root / "ev" / path
@@ -111,7 +112,8 @@ class BatchTests(unittest.TestCase):
         staged = stage(self.root / "ev", "c1", self.root / "staged")
         self.assertEqual(sorted(p.name for p in staged.iterdir()), [
             "base.json", "base.xml", "candidate.json", "candidate.perf-1.xml", "candidate.ruff.json", "candidate.xml",
-            "reference.json", "reference.perf-1.json", "reference.perf-1.xml", "reference.xml"])
+            "reference.control-bad.json", "reference.control-bad.xml", "reference.json", "reference.perf-1.json",
+            "reference.perf-1.xml", "reference.xml"])
 
     def test_patch_candidates_that_did_not_apply_count_as_fail(self):
         self.add("good", "m", "VALUE = 7\n")

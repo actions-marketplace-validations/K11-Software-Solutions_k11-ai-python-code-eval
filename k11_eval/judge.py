@@ -154,6 +154,10 @@ def run(client, repo, output, model, effort, issue=None, max_chars=150_000):
     report = score.read_json(output / "scorecard.json")
     commits = report["commits"]
     judged = {"model": model, "advisory": True, "affects_verdict": False}
+    if report.get("mode") == "pr":
+        judged["skipped"] = "the advisory judge requires a benchmark reference; nothing was sent"
+        attach(output, judged)
+        return judged
     if not commits.get("candidate"):
         judged["skipped"] = "the candidate patch did not apply, so there is no code to review"
         attach(output, judged)

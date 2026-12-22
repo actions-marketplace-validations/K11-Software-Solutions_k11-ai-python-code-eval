@@ -2,7 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/k11-eval)](https://pypi.org/project/k11-eval/)
 
-An evidence-based GitHub Action and Python CLI for evaluating AI-generated Python patches. It compares a baseline, a known-good reference fix and a candidate against the same tests, then tells you whether the candidate fixed the bug and kept behavior that already worked. The candidate can be a commit or a diff, written by a person or a model; the tool does not try to identify its author. Python gets the deepest checks, and Go, JavaScript/TypeScript (Jest) and any test runner that writes JUnit XML are supported too. Scoring is deterministic and uses **no LLM or API key**; an optional, advisory LLM review can be added next to the verdict.
+An evidence-based GitHub Action and Python CLI for evaluating Python patches, whether written by a person or a model. In **benchmark mode** (the default), it compares a baseline, a known-good reference fix and a candidate. In [**PR mode**](#everyday-pr-mode), it compares a base and candidate with the same trusted tests, without a reference fix. Python gets the deepest checks; benchmark mode also collects Go, JavaScript/TypeScript (Jest) and other JUnit evidence. Scoring is deterministic and uses **no LLM or API key**. Benchmark runs can add an optional, advisory LLM review.
 
 **Start here:** [User manual](docs/user-manual.md) | [Design and concepts](docs/DESIGN.md) (FAIL_TO_PASS, PASS_TO_PASS, pass@k and every check, with worked examples) | [GitHub Marketplace](https://github.com/marketplace/actions/k11-ai-python-code-eval) | [PyPI](https://pypi.org/project/k11-eval/) (`pip install k11-eval`)
 
@@ -19,6 +19,7 @@ An evidence-based GitHub Action and Python CLI for evaluating AI-generated Pytho
 - **Works beyond pytest:** Go (`go test`), JavaScript and TypeScript (Jest), and any command that writes JUnit XML, such as Maven, Gradle or cargo-nextest.
 - **Checks efficiency:** times the candidate against the reference fix on larger inputs and flags a big slowdown, and points out slow patterns such as list membership tests or sorting inside a loop.
 - **Tests the tests:** mutation testing runs the suite against small wrong versions of the reference fix and reports how many it rejects, so you know whether a passing verdict means much.
+- **Protects public contracts and calibrates suites:** an opt-in compatibility gate checks declared calls and behavior tests. Named known-bad controls show whether the benchmark actually catches specific regressions.
 - **Audits how an agent worked:** give it the agent's trace (Claude Code transcripts are read directly) and it reports success claimed without a passing test run, no tests after the last edit, files edited without being read, edits to tests or CI, attempts to skip tests and risky commands. Advisory unless you enforce it.
 - **Writes a reviewer-style verdict** with a category (implementation defect, environment issue, task or test issue, needs a decision, patch did not apply), a defect type such as `hallucinated_api` or `partial_fix`, task validation and a map of the repository's structure.
 - **Reports everywhere you look:** JSON, Markdown and self-contained HTML scorecards, the job summary, file and line annotations, a sticky PR comment, SARIF for code scanning, and step outputs.
@@ -31,7 +32,7 @@ An evidence-based GitHub Action and Python CLI for evaluating AI-generated Pytho
 | Component | Use it to | CLI |
 | --- | --- | --- |
 | `K11-Software-Solutions/k11-ai-python-code-eval` | Score one candidate and gate or report on it | `k11-eval score`, `k11-eval publish` |
-| `K11-Software-Solutions/k11-ai-python-code-eval/collect` | Produce trusted evidence for base, reference and one or many candidates | `k11-eval collect` |
+| `K11-Software-Solutions/k11-ai-python-code-eval/collect` | Produce trusted evidence for a two-commit PR comparison or a benchmark | `k11-eval collect` |
 | `K11-Software-Solutions/k11-ai-python-code-eval/batch` | Score many candidates and report pass@k per model | `k11-eval batch` |
 | [`dataset/`](dataset/README.md) | Bundled tasks and a runner that scores model patches across all of them | `dataset/k11_dataset.py`, `dataset/generate.py` |
 | `llm-judge` input of the scoring action | Add an advisory Claude review to the scorecard | `k11-eval judge` |
@@ -42,12 +43,14 @@ Replace `<release>` in the examples below with a release tag, or pin a full comm
 
 ## Five-area rubric
 
+The table describes benchmark mode. PR mode keeps the same weights, including Git scope at 15%, and replaces benchmark correctness with PR behavior and patch correctness.
+
 | Area | Weight | Evidence checked |
 | --- | ---: | --- |
 | Python engineering and repo comprehension | 25% | Map the repository's structure, compile changed Python source from Git without importing it, and flag new Python pitfalls: mutable defaults, bare or swallowed exceptions, broad `except` returning a constant, `is` with a literal, naive datetimes and late-binding lambdas. Note new slow patterns as advisory performance hints. With static checks, new ruff or mypy errors fail this area. With API checks, imports, attributes or keyword arguments that do not exist fail it. For Go, JavaScript and other languages, Python-only checks are skipped and the area notes the changed source files. |
 | Unit testing, reproduction and debugging | 25% | Compare JUnit cases and pytest exits across all three runs. Catch missing tests, skipped required cases, unexpected errors and loss of baseline passes. With reruns or order checks, report non-deterministic and order-dependent tests. Explain failures caused by missing APIs and partial fixes, including held-out tests. |
 | Docker test environment | 20% | Require the same recorded image ID, network disabled and matching commit SHAs. Tell evidence failures such as OOM, missing commands, usage errors, timeouts and exit 5 apart from assertion failures. Check every evidence file against the collector's manifest when there is one. |
-| AI-generated patch and benchmark correctness | 15% | Require the baseline to fail the target tests, the reference to pass, and the candidate to pass both `FAIL_TO_PASS` and `PASS_TO_PASS`. Flag patches that game the tests (see [Anti-gaming checks](#anti-gaming-checks)). With a performance policy, flag a candidate that is much slower than the reference on timed tests. |
+| AI-generated patch and benchmark correctness | 15% | Require valid base and reference evidence and both test groups to pass on the candidate. Flag test gaming and optional performance regressions. When configured, gate on [contract compatibility](#contract-compatibility-and-test-sensitivity). Report test sensitivity separately without changing the verdict. |
 | Git scope and evidence-based judgment | 15% | Inspect exact Git snapshots, flag new, deleted or changed protected paths, and enforce a maintainer-defined scope. A candidate patch that does not apply to the base commit fails here. |
 
 All five areas must pass. Weights are informational; a passing average cannot hide a failure.
@@ -78,6 +81,25 @@ The bundled example fixes fractional-minute conversion. The good patch keeps zer
 | `demo-results/environment-error/` | `NEEDS_REVIEW` | The same good patch runs with a broken import path, so pytest exits 2 during collection. The patch is not blamed. |
 
 Each folder holds `scorecard.json`, `scorecard.md`, `scorecard.html` and the JUnit XML, container metadata and logs behind them. The [demo workflow](.github/workflows/demo.yml) runs the same demo on GitHub and exercises every component.
+
+## Everyday PR mode
+
+Use this mode to check whether a PR regresses behavior already covered by a trusted suite. Set `mode: pr` on **both** the collector and scorer and set `"mode": "pr"` in a maintainer-controlled policy. Pass the full SHAs for the candidate and an ancestor base (typically the PR merge base); omit `reference`. The policy can be as small as:
+
+```json
+{
+  "version": 1,
+  "mode": "pr",
+  "allow_changes": ["src/*", "tests/*", "docs/*", "README.md"],
+  "require_manifest": true
+}
+```
+
+- **PASS:** The trusted suite has the same test IDs, no new failures or lost passes, and all configured checks pass.
+- **FAIL:** A test regresses, a formerly passing test is skipped, or the test inventory changes. Optional `fail_to_pass` and `pass_to_pass` lists can require specific improvements or kept behavior.
+- **NEEDS_REVIEW:** A failure is unchanged from base, or the run cannot support a comparison (for example, pytest cannot collect tests or the image differs).
+
+The collector runs the same trusted pytest suite on both commits. Keep the image, suite, policy and workflow outside the candidate's control. Allowing a change under `tests/*` does not add those changed tests to the trusted run. Reference-relative performance, benchmark sensitivity and mutation checks, patch files and pass@k remain benchmark-only. See the [PR workflow and CLI examples](docs/user-manual.md#everyday-pr-mode).
 
 ## Use the actions
 
@@ -202,7 +224,7 @@ Each scorecard opens with a short written verdict: the outcome (`PASS`, `FAIL` o
 | Needs a reviewer decision | Tests pass but anti-gaming heuristics flagged a line, a required test is flaky or order-dependent, or the candidate is much slower than the reference on timed tests |
 | Patch did not apply | The candidate diff does not apply to the base commit, or changes nothing. Verdict `FAIL` |
 
-Defects also get a `defect_type` in `scorecard.json` and the `defect-type` output: `hallucinated_api`, `partial_fix`, `failing_tests`, `syntax_error`, `new_static_errors`, `out_of_scope_change`, `test_gaming` or `patch_did_not_apply`.
+Defects also get a `defect_type` in `scorecard.json` and the `defect-type` output: `hallucinated_api`, `partial_fix`, `failing_tests`, `syntax_error`, `new_static_errors`, `out_of_scope_change`, `test_gaming`, `contract_break` or `patch_did_not_apply`.
 
 Whether a test is overly strict or a requirement is ambiguous needs the task text, so the scorecard lists those as manual checks rather than guessing.
 
@@ -470,6 +492,15 @@ Each mutant is a commit on top of the reference that replaces only the mutated e
 
 The scorecard shows the mutation score (killed out of killed plus survived) and lists the survivors, task validation gains "Tests reject wrong versions of the reference fix", and the verdict mentions surviving mutants. With the policy's `mutation.mode` set to `advisory` (the default) a score below `min_score` is a warning. With `enforce` it makes the verdict `NEEDS_REVIEW` with the category **Task or test issue**, because the tests, not the candidate, need work. Some mutants do not change behavior (equivalent mutants), so read the survivors before adding tests. Only Python files are mutated; other languages report no mutants.
 
+## Contract compatibility and test sensitivity
+
+Both checks are off unless declared in the trusted policy. They do not add a weighted area or change Git scope's 15%.
+
+- **Contract compatibility** checks declared Python calls against Git source signatures without importing product code, and/or checks named JUnit behavior tests. The declarations must hold on base and reference. A verified candidate break fails the benchmark area (`contract_break`); an ambiguous definition or unqualified contract needs review. Declare caller-visible behavior such as output fields, return values and edge cases in `tests`, not in signature checks.
+- **Test sensitivity** runs maintainer-chosen wrong commits, such as a fix that rejects zero or only handles the visible input, against the same suite and image. Each named assertion must pass on reference and fail on its control. An unrelated failure, timeout, skipped assertion or missing evidence does not count as catching the intended regression. This is an advisory benchmark health check, not a candidate gate or a replacement for automated mutation testing.
+
+Pass the same trusted `policy` to both the collector and scorer. See the [worked policy and scorecard interpretation](docs/user-manual.md#17-check-compatibility-and-test-sensitivity). These options require a build that includes them; an earlier release will not enforce a newly added policy key.
+
 ## Agent-trace audit
 
 The scorecard judges the patch. The trace audit judges the process: what the agent ran, read and edited, and what it claimed at the end. Pass the agent's log as `trace` (or `--trace`). Two formats are read:
@@ -512,6 +543,8 @@ Start from [the example policy](demo/policy.json). Keep the policy and test suit
 | `checks` | no | List of [plugin check](#plugins-checks-and-runners) names to run. A name that is not installed makes the verdict `NEEDS_REVIEW` |
 | `trace_audit` | no | Object: `mode` (`advisory`, the default, `enforce` or `off`), `required` (boolean), `test_commands` and `allow_commands` (lists of regular expressions). See [Agent-trace audit](#agent-trace-audit) |
 | `mutation` | no | Object: `min_score` (0 to 1, default `0.8`) and `mode` (`advisory`, the default, notes a weak score; `enforce` makes it `NEEDS_REVIEW`). See [Mutation testing](#mutation-testing-of-the-tasks-tests) |
+| `contract_compatibility` | no | Object with `python_calls` (`path`, `symbol`, optional `positional` count and `keywords`) and/or `tests` (JUnit IDs that must pass on all three commits). Gates the benchmark area. |
+| `test_sensitivity` | no | Object with `controls`: a list of `id`, full `commit` SHA and `expected_failures` JUnit IDs. Advisory; no effect on candidate score or verdict. |
 | `check_settings` | no | Object mapping a check name to its settings object |
 | `performance` | no | Object: `tests` (JUnit IDs to time), `max_slowdown` (number above 1, default `3`), `min_seconds` (default `0.01`) and `mode` (`enforce`, the default, makes a large slowdown `NEEDS_REVIEW`; `advisory` only notes it). See [Efficiency](#efficiency-performance-check-and-hints) |
 
@@ -526,6 +559,7 @@ The collector can also write optional evidence, which the scorer reads when pres
 | `{phase}.rerun-N.json` and `.xml` | `repeat` |
 | `candidate.reverse.json` and `.xml`; `candidate.isolated-N.json` and `.xml` with a `selected` test ID | `order-checks` |
 | `reference.mutant-N.json` and `.xml`, with a `mutant` object (`id`, `path`, `line`, `operator`, `description`) | `mutation-checks` |
+| `reference.control-<id>.json` and `.xml` | Named `test_sensitivity.controls` from the collector's `policy` |
 | `{reference,candidate}.perf-N.json` and `.xml` with the timed `perf` test IDs; the scorer reads each test's JUnit `time` | `perf-checks` |
 | `{base,candidate}.ruff.json` and `.mypy.json`, each with `tool`, `commit`, `available`, `exit_code` and `findings` (`path`, `line`, `code`, `message`) | `static-checks` |
 | `{base,candidate}.api.json` with `tool`, `commit`, `available`, `exit_code` and `findings` (`path`, `line`, `kind`, `name`) | `api-checks` |

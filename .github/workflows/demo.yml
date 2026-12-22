@@ -65,6 +65,38 @@ jobs:
       - name: Read demo image ID
         id: image
         run: printf 'id=%s\n' "$(cat "$RUNNER_TEMP/k11-demo/image-id.txt")" >> "$GITHUB_OUTPUT"
+      - name: Collect PR regression evidence without a reference
+        uses: ./collect
+        with:
+          mode: pr
+          repo: ${{ runner.temp }}/k11-demo/repo
+          image: ${{ steps.image.outputs.id }}
+          base: ${{ steps.benchmark.outputs.base }}
+          head: ${{ steps.benchmark.outputs.regression }}
+          evidence: ${{ runner.temp }}/k11-demo/pr-evidence
+          pytest-args: /suite/test_units.py
+          policy: demo/pr-policy.json
+      - name: Score PR regression without a reference
+        id: pr-regression
+        uses: ./
+        with:
+          mode: pr
+          repo: ${{ runner.temp }}/k11-demo/repo
+          base: ${{ steps.benchmark.outputs.base }}
+          head: ${{ steps.benchmark.outputs.regression }}
+          evidence: ${{ runner.temp }}/k11-demo/pr-evidence
+          policy: demo/pr-policy.json
+          output: ${{ runner.temp }}/k11-demo/action-pr-regression
+          report-only: 'true'
+      - name: Check the two-commit PR verdict
+        env:
+          VERDICT: ${{ steps.pr-regression.outputs.verdict }}
+          FAILED_TESTS: ${{ steps.pr-regression.outputs.failed-tests }}
+          SCORECARD: ${{ steps.pr-regression.outputs.scorecard-json }}
+        run: |
+          test "$VERDICT" = FAIL
+          test "$FAILED_TESTS" = '["test_units::test_zero_minutes"]'
+          python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["mode"] == "pr" and sorted(r["commits"]) == ["base", "candidate"] and r["provenance"]["verified"], r' "$SCORECARD"
       - name: Collect evidence with the collector action
         uses: ./collect
         with:

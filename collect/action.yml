@@ -1,11 +1,11 @@
 name: K11 AI Python Code Eval Evidence Collector
-description: Run a trusted test suite (pytest, Go, Jest or any JUnit command) in a locked-down Docker container for base, reference and candidate.
+description: Run a trusted test suite in locked-down Docker containers for a two-commit PR comparison or a benchmark.
 branding:
   icon: package
   color: green
 inputs:
   repo:
-    description: Path to the Git repository containing the three commits (full history for those commits).
+    description: Path to the Git repository holding the commits and their full history.
     required: true
   image:
     description: Trusted test image tag or ID, built from a maintainer-controlled Dockerfile. Resolved to its sha256 ID.
@@ -13,9 +13,12 @@ inputs:
   base:
     description: Full baseline commit SHA.
     required: true
+  mode:
+    description: benchmark (default, all runners) or pr (trusted pytest; base and candidate only).
+    default: benchmark
   reference:
-    description: Full reference fix commit SHA.
-    required: true
+    description: Full reference fix commit SHA, required only in benchmark mode.
+    default: ''
   head:
     description: Full candidate commit SHA. Leave empty when using candidate-patch or candidates.
     default: ''
@@ -26,7 +29,7 @@ inputs:
     description: Candidates manifest (version 1, list of id, model, and head or patch) to collect evidence for many candidates at once.
     default: ''
   evidence:
-    description: New or empty trusted directory for the six evidence files, outside the candidate checkout.
+    description: New or empty trusted directory for evidence files, outside the candidate checkout.
     required: true
   suite:
     description: Optional trusted test directory, mounted read-only at /suite. Leave empty if the image already contains the suite.
@@ -62,7 +65,7 @@ inputs:
     description: Set true to also run the candidate suite in reverse order and each required test alone. Needs policy.
     default: 'false'
   policy:
-    description: Benchmark policy JSON; its FAIL_TO_PASS and PASS_TO_PASS tests are the ones run alone.
+    description: Trusted benchmark policy JSON for isolated tests, timing and named test-sensitivity controls.
     default: ''
   isolate-limit:
     description: Most required tests to run alone.
@@ -115,6 +118,7 @@ runs:
         REPO_PATH: ${{ inputs.repo }}
         IMAGE: ${{ inputs.image }}
         BASE_SHA: ${{ inputs.base }}
+        MODE: ${{ inputs.mode }}
         REFERENCE_SHA: ${{ inputs.reference }}
         HEAD_SHA: ${{ inputs.head }}
         CANDIDATES: ${{ inputs.candidates }}
@@ -141,6 +145,7 @@ runs:
         MUTATION_LIMIT: ${{ inputs.mutation-limit }}
       run: |
         flags=()
+        if [[ -n "$REFERENCE_SHA" ]]; then flags+=(--reference "$REFERENCE_SHA"); fi
         if [[ -n "$CANDIDATES" ]]; then flags+=(--candidates "$CANDIDATES")
         elif [[ -n "$CANDIDATE_PATCH" ]]; then flags+=(--candidate-patch "$CANDIDATE_PATCH")
         else flags+=(--head "$HEAD_SHA"); fi
@@ -158,7 +163,7 @@ runs:
           if [[ -n "$line" ]]; then flags+=(--env "$line"); fi
         done <<< "$EXTRA_ENV"
         evidence=$(python3 -I "$ACTION_DIR/../collect.py" --repo "$REPO_PATH" --image "$IMAGE" \
-          --base "$BASE_SHA" --reference "$REFERENCE_SHA" --evidence "$EVIDENCE_PATH" \
+          --mode "$MODE" --base "$BASE_SHA" --evidence "$EVIDENCE_PATH" \
           --memory "$MEMORY" --pids-limit "$PIDS_LIMIT" --cpus "$CPUS" \
           --timeout "$PHASE_TIMEOUT" --repeat "$REPEAT" --isolate-limit "$ISOLATE_LIMIT" "${flags[@]}")
         printf 'evidence=%s\n' "$evidence" >> "$GITHUB_OUTPUT"

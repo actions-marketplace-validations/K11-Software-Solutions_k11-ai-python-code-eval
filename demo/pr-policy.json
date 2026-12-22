@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "mode": "pr",
+  "allow_changes": ["units.py"],
+  "fail_to_pass": ["test_units::test_fractional_minutes"],
+  "require_manifest": true
+}

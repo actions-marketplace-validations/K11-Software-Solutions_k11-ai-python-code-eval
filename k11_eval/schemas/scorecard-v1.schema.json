@@ -15,10 +15,30 @@
     "annotations",
     "manual_review"
   ],
+  "allOf": [
+    {
+      "if": {"required": ["mode"], "properties": {"mode": {"const": "pr"}}},
+      "then": {
+        "properties": {
+          "commits": {"not": {"required": ["reference"]}},
+          "test_comparisons": {"items": {"not": {"required": ["reference"]}}}
+        }
+      },
+      "else": {
+        "properties": {
+          "commits": {"required": ["reference"]},
+          "test_comparisons": {"items": {"required": ["reference"], "properties": {
+            "group": {"enum": ["FAIL_TO_PASS", "HOLDOUT", "PASS_TO_PASS"]}
+          }}}
+        }
+      }
+    }
+  ],
   "properties": {
     "schema_version": {
       "const": 1
     },
+    "mode": {"enum": ["benchmark", "pr"], "default": "benchmark"},
     "verdict": {
       "enum": [
         "PASS",
@@ -69,7 +89,6 @@
       "type": "object",
       "required": [
         "base",
-        "reference",
         "candidate"
       ],
       "properties": {
@@ -141,7 +160,6 @@
           "id",
           "group",
           "base",
-          "reference",
           "candidate"
         ],
         "properties": {
@@ -149,7 +167,8 @@
             "enum": [
               "FAIL_TO_PASS",
               "HOLDOUT",
-              "PASS_TO_PASS"
+              "PASS_TO_PASS",
+              "PR_OBSERVED"
             ]
           }
         }
@@ -195,6 +214,39 @@
     },
     "checks": {
       "type": "object"
+    },
+    "contract_compatibility": {
+      "type": "object",
+      "required": ["status", "items"],
+      "properties": {
+        "status": {"enum": ["PASS", "FAIL", "NEEDS_REVIEW"]},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "id", "status", "note"],
+            "properties": {
+              "kind": {"enum": ["python_call", "test"]},
+              "status": {"enum": ["PASS", "FAIL", "NEEDS_REVIEW"]}
+            }
+          }
+        }
+      }
+    },
+    "test_sensitivity": {
+      "type": "object",
+      "required": ["status", "controls"],
+      "properties": {
+        "status": {"enum": ["PASS", "WARN", "UNVERIFIED"]},
+        "controls": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "commit", "status", "expected_failures", "observed_failures", "note"],
+            "properties": {"status": {"enum": ["CAUGHT", "SURVIVED", "MISSED", "UNVERIFIED"]}}
+          }
+        }
+      }
     },
     "advisory_judge": {
       "type": "object"

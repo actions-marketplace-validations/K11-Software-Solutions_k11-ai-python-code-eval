@@ -139,6 +139,29 @@ class RunnerTests(unittest.TestCase):
 
 @unittest.skipIf(jsonschema is None, "jsonschema is not installed")
 class SchemaTests(unittest.TestCase):
+    def test_pr_policy_and_scorecard_omit_reference_requirements(self):
+        policy = {"version": 1, "allow_changes": ["src/*"]}
+        self.assertTrue(schemas.validate("policy", policy))
+        self.assertEqual(schemas.validate("policy", {**policy, "mode": "pr"}), [])
+        self.assertTrue(schemas.validate("policy", {**policy, "mode": "pr", "holdout": []}))
+        card = json.loads((ROOT / "samples/good/scorecard.json").read_text(encoding="utf-8"))
+        del card["commits"]["reference"]
+        for row in card["test_comparisons"]:
+            del row["reference"]
+            row["group"] = "PR_OBSERVED"
+        self.assertTrue(schemas.validate("scorecard", card))
+        self.assertEqual(schemas.validate("scorecard", {**card, "mode": "pr"}), [])
+    def test_policy_schema_accepts_opt_in_rubrics_and_rejects_empty_declarations(self):
+        policy = {"version": 1, "fail_to_pass": ["test_suite::test_target"], "pass_to_pass": ["test_suite::test_kept"],
+                  "allow_changes": ["units.py"], "contract_compatibility": {"python_calls": [
+                      {"path": "units.py", "symbol": "convert", "keywords": ["minutes"]}],
+                      "tests": ["test_suite::test_kept"]}, "test_sensitivity": {"controls": [
+                          {"id": "drops-zero", "commit": "a" * 40, "expected_failures": ["test_suite::test_kept"]}]}}
+        self.assertEqual(schemas.validate("policy", policy), [])
+        for key in ("contract_compatibility", "test_sensitivity"):
+            with self.subTest(key=key):
+                self.assertTrue(schemas.validate("policy", {**policy, key: {}}))
+
     def test_every_schema_is_valid_and_versioned(self):
         for name in schemas.NAMES:
             with self.subTest(name=name):

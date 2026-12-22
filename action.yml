@@ -5,22 +5,25 @@ branding:
   color: green
 inputs:
   repo:
-    description: Path to the Git repository containing the three commits.
+    description: Path to the Git repository containing the commits being scored.
     required: true
   policy:
-    description: Path to the maintainer-controlled benchmark policy JSON.
+    description: Path to the maintainer-controlled evaluation policy JSON.
     required: true
   evidence:
-    description: Directory containing base, reference and candidate JSON and XML evidence.
+    description: Directory containing base and candidate JSON and XML evidence, plus reference in benchmark mode.
     required: true
   base:
     description: Full baseline commit SHA.
     required: true
+  mode:
+    description: benchmark (default, base/reference/candidate) or pr (trusted base/candidate comparison).
+    default: benchmark
   reference:
-    description: Full reference fix commit SHA.
-    required: true
+    description: Full reference fix commit SHA, required only in benchmark mode.
+    default: ''
   head:
-    description: Full candidate commit SHA. Leave empty when the evidence came from the collector's candidate-patch, which records the commit it built (or that the patch did not apply).
+    description: Full candidate commit SHA, required in PR mode. In benchmark mode, leave empty for evidence collected with candidate-patch.
     default: ''
   trace:
     description: Optional path to the agent's trace of this run (k11 trace v1 JSON Lines or a Claude Code transcript). Adds an agent-trace audit to the scorecard; advisory unless the policy sets trace_audit.mode to enforce.
@@ -137,6 +140,7 @@ runs:
         POLICY_PATH: ${{ inputs.policy }}
         EVIDENCE_PATH: ${{ inputs.evidence }}
         BASE_SHA: ${{ inputs.base }}
+        MODE: ${{ inputs.mode }}
         REFERENCE_SHA: ${{ inputs.reference }}
         HEAD_SHA: ${{ inputs.head }}
         TRACE_PATH: ${{ inputs.trace }}
@@ -157,6 +161,7 @@ runs:
         TARGET_REPO: ${{ github.repository }}
       run: |
         flags=()
+        if [[ -n "$REFERENCE_SHA" ]]; then flags+=(--reference "$REFERENCE_SHA"); fi
         if [[ "$REPORT_ONLY" == true ]]; then flags+=(--report-only); fi
         if [[ -n "$HEAD_SHA" ]]; then flags+=(--head "$HEAD_SHA"); fi
         if [[ -n "$TRACE_PATH" ]]; then flags+=(--trace "$TRACE_PATH"); fi
@@ -169,12 +174,14 @@ runs:
         fi
         rc=0
         verdict=$(env -u K11_TOKEN -u ANTHROPIC_API_KEY python3 -I "$ACTION_DIR/score.py" --repo "$REPO_PATH" --policy "$POLICY_PATH" \
-          --evidence "$EVIDENCE_PATH" --base "$BASE_SHA" --reference "$REFERENCE_SHA" \
+          --evidence "$EVIDENCE_PATH" --mode "$MODE" --base "$BASE_SHA" \
           --output "$REPORT_PATH" "${flags[@]}") || rc=$?
         case "$verdict" in
           PASS|FAIL|NEEDS_REVIEW)
             printf 'verdict=%s\n' "$verdict" >> "$GITHUB_OUTPUT"
-            if [[ "$LLM_JUDGE" == true ]]; then
+            if [[ "$LLM_JUDGE" == true && "$MODE" == pr ]]; then
+              echo "::warning title=K11 AI Python Code Eval::The advisory LLM judge requires a benchmark reference; skipping in PR mode."
+            elif [[ "$LLM_JUDGE" == true ]]; then
               judge=(--scorecard "$REPORT_PATH" --repo "$REPO_PATH" --model "$JUDGE_MODEL" --effort "$JUDGE_EFFORT")
               if [[ -n "$ISSUE_PATH" ]]; then judge+=(--issue "$ISSUE_PATH"); fi
               if [[ -z "$ANTHROPIC_API_KEY" ]]; then

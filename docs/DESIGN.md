@@ -180,6 +180,23 @@ This is "just run the tests on the patch".
   - **Mutation testing:** mutants are small mistakes in the *reference* fix, used to check that the tests are strong ([15](#15-testing-the-tests-mutation-testing)).
   - **The advisory review** compares the candidate diff with the reference diff ([20](#20-advisory-llm-judge)).
 
+#### Who creates the reference fix?
+
+A **person, the task author**, creates it: the maintainer, research engineer or tester who builds the benchmark task. It is part of the task, like the tests and the policy, and it is kept on the trusted side where the candidate cannot change it. There are two usual sources:
+
+1. **A real fix from the project's history.** This is how SWE-bench builds tasks. Find a bug that was fixed upstream: the commit just **before** the fix is the base, and the merged fix (without its test changes) is the reference. The tests added with that fix usually become the FAIL_TO_PASS tests.
+2. **A hand-written fix.** An engineer or tester writes a correct patch together with the tests, as for the demo's `60 * minutes` and for every task in the bundled [dataset](../dataset/README.md), where it is stored as `reference.patch` next to the issue, tests and policy.
+
+If you use an AI model to draft a reference, a person still has to review it and own it, because the reference defines what "solvable" means for every candidate scored against it.
+
+**The tool never generates the reference, but it checks it on every run.** The scorer treats the task as qualified only when the reference:
+
+- passes every FAIL_TO_PASS, holdout and PASS_TO_PASS test,
+- exits 0, so no other test in the suite fails on it,
+- runs the same set of test IDs as the base, in the same image.
+
+If any of these is false, the testing and benchmark areas become `NEEDS_REVIEW` with category **Task or test issue** ("Check the benchmark, test or requirement before judging the patch"), the task validation rows show which check failed, and no candidate is blamed. For the bundled dataset, `python dataset/k11_dataset.py check` also confirms before any scoring that each `reference.patch` applies and passes every test, and the `control-reference` row on the leaderboard must `PASS` every task.
+
 #### Why not just compare the candidate's code with the reference's code?
 
 Because correct fixes can look different. The reference says `60 * minutes`; Candidate A says `minutes * 60`. Both are right. A textual comparison would reject A; the tests accept both. The reference is used to prove the tests are fair and to give size and speed baselines, never as "the one right answer".

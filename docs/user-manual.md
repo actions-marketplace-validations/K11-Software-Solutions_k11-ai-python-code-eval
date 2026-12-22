@@ -6,6 +6,7 @@ K11 AI Python Code Eval asks two questions about a Python patch: **Did it fix th
 
 New to code benchmarks? [Design and concepts](DESIGN.md) explains base, reference and candidate commits, FAIL_TO_PASS and PASS_TO_PASS, the five areas, verdicts and pass@k with worked examples.
 
+- [Everyday PR mode](#everyday-pr-mode)
 - [1. First run](#1-first-run)
 - [2. Read a scorecard](#2-read-a-scorecard)
 - [3. Bring your own benchmark](#3-bring-your-own-benchmark)
@@ -22,7 +23,56 @@ New to code benchmarks? [Design and concepts](DESIGN.md) explains base, referenc
 - [14. Install the CLI and extend it](#14-install-the-cli-and-extend-it)
 - [15. Audit an agent's trace](#15-audit-an-agents-trace)
 - [16. Test your tests with mutants](#16-test-your-tests-with-mutants)
-- [17. Troubleshooting](#17-troubleshooting)
+- [17. Check compatibility and test sensitivity](#17-check-compatibility-and-test-sensitivity)
+- [18. Troubleshooting](#18-troubleshooting)
+
+## Everyday PR Mode
+
+Use **PR mode** for routine pull requests written by a developer or an agent. There is no second implementation to write or maintain. Compare the PR's candidate commit against its ancestor base with the same trusted pytest suite in the same Docker image. Keep **benchmark mode** for qualifying a known bug-fix task against a human-reviewed reference or comparing models. It remains the default.
+
+1. Resolve the full Git SHAs in a maintainer-controlled workflow with full history. For a PR head, use `git merge-base <target-tip> <head-sha>` as the base. If testing a synthetic merge commit, compare it with the target commit used to create it.
+2. Build or pull a maintainer-controlled test image with pytest and trusted dependencies. Put the suite at `/suite` in the image, or supply a separate trusted directory through the collector's `suite` input. Run candidate code only inside the restricted test container. Do not build the Dockerfile, load workflow or policy code, or discover tests from the candidate checkout. For untrusted PRs, use a trusted, read-only workflow without secrets or write tokens.
+3. Start with the [minimal PR policy](../README.md#everyday-pr-mode) and tailor `allow_changes` to your repo. `.github/*` is protected; use `protect` to add your own protected paths. If you allow edits to repository tests, run those separately from this fixed-suite comparison.
+4. Pass `mode: pr` to both actions and the same policy, base, candidate and evidence paths. Omit the reference. Pin both actions to the same release or commit that includes PR mode.
+
+```yaml
+permissions:
+  contents: read
+steps:
+  # Earlier trusted steps fetch the Git objects, resolve SHAs and prepare the image.
+  - uses: K11-Software-Solutions/k11-ai-python-code-eval/collect@v0.4.0
+    with:
+      mode: pr
+      repo: ${{ runner.temp }}/pr-repo
+      image: ${{ steps.build.outputs.imageid }}
+      pytest-args: /suite
+      policy: ${{ runner.temp }}/trusted/pr-policy.json
+      base: ${{ steps.revisions.outputs.base }}
+      head: ${{ steps.revisions.outputs.head }}
+      evidence: ${{ runner.temp }}/pr-evidence
+  - uses: K11-Software-Solutions/k11-ai-python-code-eval@v0.4.0
+    with:
+      mode: pr
+      repo: ${{ runner.temp }}/pr-repo
+      policy: ${{ runner.temp }}/trusted/pr-policy.json
+      base: ${{ steps.revisions.outputs.base }}
+      head: ${{ steps.revisions.outputs.head }}
+      evidence: ${{ runner.temp }}/pr-evidence
+      output: ${{ runner.temp }}/pr-scorecard
+```
+
+The CLI uses the same options:
+
+```sh
+k11-eval collect --mode pr --repo "$REPO" --image "$IMAGE" --policy "$POLICY" \
+  --base "$BASE" --head "$HEAD_SHA" --evidence "$EVIDENCE" --pytest-args /suite
+k11-eval score --mode pr --repo "$REPO" --policy "$POLICY" \
+  --base "$BASE" --head "$HEAD_SHA" --evidence "$EVIDENCE" --output "$REPORT"
+```
+
+The scorecard records **base and candidate only**. It fails new assertion failures, lost passes, and missing or extra test IDs. An unchanged base failure or unusable evidence gets `NEEDS_REVIEW`, not blamed on the candidate. By default both non-passing verdicts stop the check; use `report-only: 'true'` while rolling it out. A clean verdict covers the supplied tests, not behavior they don't exercise.
+
+For a known bug, optionally list the expected failing test in `fail_to_pass` to require that the candidate fixes it. Use `pass_to_pass` to name critical tests that must pass on both commits, and `contract_compatibility` to opt into checks on declared Python call shapes or named tests. The five weights stay the same, with Git scope at 15%. Held-out benchmark cases, reference-relative performance, mutation, named sensitivity controls, patch inputs, pass@k and the advisory LLM judge remain benchmark-only.
 
 ## 1. First Run
 
@@ -103,7 +153,7 @@ An invalid invocation or policy also exits `2`, but without a scorecard. Report-
 | Needs a reviewer decision | Read the flagged lines, find the shared state, time or randomness behind an unstable test, or compare the algorithm with the reference when the candidate is much slower. |
 | Patch did not apply | The diff does not match the base commit. Regenerate it against the exact base you gave the model. |
 
-Implementation defects also carry a **defect type**, in `scorecard.json` and the `defect-type` output, so you can count them across many runs: `hallucinated_api`, `partial_fix`, `failing_tests`, `syntax_error`, `new_static_errors`, `out_of_scope_change`, `test_gaming`, and `patch_did_not_apply` for that category.
+Implementation defects also carry a **defect type**, in `scorecard.json` and the `defect-type` output, so you can count them across many runs: `hallucinated_api`, `partial_fix`, `failing_tests`, `syntax_error`, `new_static_errors`, `out_of_scope_change`, `test_gaming`, `contract_break`, and `patch_did_not_apply` for that category.
 
 The scorecard never decides whether a requirement is ambiguous or a test is overly strict, because that needs the task text. Task validation lists those as `manual` checks.
 
@@ -334,7 +384,40 @@ Before you trust a benchmark, check that its tests would catch a wrong fix. Muta
 
 To check a whole dataset without Docker, run `python dataset/k11_dataset.py check --mutation`. It runs the same mutants with your local pytest and reports `mutants killed 3/3` per task.
 
-## 17. Troubleshooting
+## 17. Check Compatibility and Test Sensitivity
+
+Add one or both of these objects to the maintainer-owned benchmark policy. Use the same policy for collection and scoring, and pin both to code that includes the checks. The five weights stay unchanged, including Git scope at 15%.
+
+```json
+{
+  "contract_compatibility": {
+    "python_calls": [{"path": "units.py", "symbol": "minutes_to_seconds", "keywords": ["minutes"]}],
+    "tests": ["test_units::test_zero_minutes"]
+  },
+  "test_sensitivity": {
+    "controls": [{
+      "id": "rejects-zero",
+      "commit": "<full SHA of the known-bad patch>",
+      "expected_failures": ["test_units::test_zero_minutes"]
+    }]
+  }
+}
+```
+
+**Contract compatibility (opt-in gate).** The example preserves the public call `minutes_to_seconds(minutes=...)` and the rule that zero minutes returns zero. `positional` defaults to `0`; add a second call with `"positional": 1` to preserve the positional form, too. A candidate that renames `minutes` could still pass tests that only call the function positionally. The gate compares the declared call shape and sync/async convention against all three commits and can catch that rename without importing the candidate. It accepts added optional parameters that keep the declared calls valid. It checks direct top-level definitions, not dynamic exports, decorators, or return types. For runtime behavior, class methods, CLI exits or response schemas, name trusted JUnit tests instead. Those tests must already pass on base and reference and cannot be `fail_to_pass` or `holdout` cases. A verified break is `FAIL` in the benchmark area; an unqualified declaration or missing contract evidence is `NEEDS_REVIEW` unless another check already proves a failure.
+
+**Test sensitivity (advisory benchmark health).** Use a distinct known-bad commit descended from base, available in the benchmark repository. In the minute-conversion demo, `regression` in `shas.json` is such a commit: fractional minutes work, but zero raises an error. Pass the policy as `policy:` to the collector or `--policy policy.json` on the CLI. It runs each control once with the same Docker image, runner, and suite and includes `reference.control-<id>.json` and `.xml` in the evidence manifest. Tests listed in `expected_failures` must pass on reference and fail on the control for it to count as caught.
+
+| Control result | What to do |
+| --- | --- |
+| `CAUGHT` | The named assertions reject the wrong patch. A healthy set of controls all show this result. |
+| `SURVIVED` | The suite passed. Add a test that distinguishes the control from the reference. |
+| `MISSED` | The suite failed, but one or more named assertions did not fail. Check that the failure is actually about the behavior under test. |
+| `UNVERIFIED` | Fix the evidence first: examples include an invalid reference, missing files, skipped checks, a different image, or a collector error. |
+
+`SURVIVED` and `MISSED` produce a benchmark health `WARN`. Invalid or absent control evidence is `UNVERIFIED`. Neither status changes the candidate verdict, weight, or exit code. The normal manifest check still applies to the integrity of the whole evidence directory. Review weak benchmarks before relying on them as required checks. Use [mutation testing](#16-test-your-tests-with-mutants) as a separate signal for automatically generated variants.
+
+## 18. Troubleshooting
 
 | Symptom | What to check |
 | --- | --- |

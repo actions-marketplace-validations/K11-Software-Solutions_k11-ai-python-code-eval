@@ -5,4 +5,4 @@ Modules: collect (trusted Docker evidence), score (five-area scorecard), batch (
 check interfaces), schemas (versioned JSON Schemas) and cli (the `k11-eval` command).
 """
 
-__version__ = "0.2.0"
+__version__ = "0.4.0"
